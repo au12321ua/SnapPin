@@ -200,10 +200,10 @@ sealed class Result : PanelWindow {
             string text;
             using(image) text=await Task.Run(()=>Reader.Read(image,options.Language,options.Reflow));
             if (IsDisposed) return;
-            if (text=="") {Present("没有识别到英文，请重新框选。",false,true);return;}
+            if (text=="") {Present("没有识别到文字，请确认识别语言并重新框选。",false,true);return;}
             if (String.IsNullOrEmpty(options.Secret)) {Present("已识别文字，请在设置中填写 API Key。",false,true);return;}
             Present("正在翻译…",false,false);
-            var value=await Google.Translate(text,options.GetKey(),stop.Token);
+            var value=await Google.Translate(text,options.GetKey(),stop.Token,options.Language);
             if (!IsDisposed) Present(value,true,false);
         } catch(Exception ex) { if (!IsDisposed) Present(Problem(ex),false,true); }
     }

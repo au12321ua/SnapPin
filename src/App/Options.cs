@@ -16,6 +16,12 @@ sealed class Options {
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SnapTrans", "settings.json");
 
+    public Options WithLanguage(string tag) {
+        var copy=(Options)MemberwiseClone();
+        copy.Language=tag;
+        return copy;
+    }
+
     public static Options Load() {
         if (!File.Exists(FilePath)) return new Options();
         return new JavaScriptSerializer().Deserialize<Options>(File.ReadAllText(FilePath)) ?? new Options();

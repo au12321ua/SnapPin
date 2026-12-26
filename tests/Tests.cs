@@ -22,6 +22,12 @@ static class Tests {
             bitmap.Save("bin/"+name+".png");
         }
     }
+    static string ReadSample(Bitmap image,bool reflow=true) {
+        // OCR runs off the UI thread in the app. Do the same even after creating a form.
+        var task=System.Threading.Tasks.Task.Run(()=>Reader.Read(image,"en-US",reflow));
+        if (!task.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("OCR timeout");
+        return task.GetAwaiter().GetResult();
+    }
     static void TestParagraphs() {
         var lines=new[]{new TextLine("星の光が海の向こうから",0,0,200,20),
                         new TextLine("ゆっくり届いてくる。",0,30,200,20)};
@@ -41,16 +47,50 @@ static class Tests {
             g.DrawString("This sentence continues on the next",font,Brushes.Black,10,10);
             g.DrawString("line and should stay together.",font,Brushes.Black,10,52);
             g.DrawString("Another paragraph starts here.",font,Brushes.Black,10,147);
-            var raw=Reader.Read(image,"en-US",false).GetAwaiter().GetResult();
-            var flow=Reader.Read(image,"en-US",true).GetAwaiter().GetResult();
+            var raw=ReadSample(image,false);
+            var flow=ReadSample(image,true);
             Console.WriteLine(raw.Replace("\n"," | ")+" => "+flow.Replace("\n"," | "));
             Check(raw.Split('\n').Length==3 && flow.Split('\n').Length==2 &&
                 flow.Contains("next line") && flow.Contains("\nAnother"),"real OCR wrapped line and paragraph gap");
         }
     }
+    static void TestLanguages() {
+        var en=new OcrLanguage("en-GB","English");
+        var ja=new OcrLanguage("ja-JP","日本語");
+        var ko=new OcrLanguage("ko-KR","한국어");
+        var available=OcrLanguage.Filter(ja,en,ko,new OcrLanguage("EN-gb","Duplicate"),
+            new OcrLanguage("zh-Hans-CN","简体中文"),new OcrLanguage("ZH-Hant-TW","繁體中文"),
+            new OcrLanguage("yue-HK","粤语"));
+        Check(available.Length==3 && OcrLanguage.Choose(available,"ja-JP")==ja,"filter Chinese and restore selection");
+        Check(OcrLanguage.Choose(available,"en-US")==en && OcrLanguage.Choose(new[]{ko},"en-US")==ko,"regional and missing language fallback");
+        var none=OcrLanguage.Filter(new OcrLanguage("zh-CN","中文"));
+        Check(OcrLanguage.Choose(none,"en-US")==null,"no supported language");
+        using(var empty=new Settings(new Options(),n=>null,none)) {
+            Check(!empty.Controls["language"].Enabled,"empty settings");
+        }
+        Options next=null;
+        using(var window=new Settings(new Options(),n=>{next=n;return null;},available)) {
+            var list=(ComboBox)window.Controls["language"];
+            var reflow=window.Controls.OfType<CheckBox>().Single();
+            Check(list.SelectedItem==en && reflow.Enabled,"English selected");
+            list.SelectedItem=ja;
+            Check(!reflow.Enabled,"Japanese preserves line breaks");
+            var save=window.Controls.OfType<Button>().Single(b=>b.Text.StartsWith("保存"));
+            typeof(Button).GetMethod("OnClick",BindingFlags.Instance|BindingFlags.NonPublic)
+                .Invoke(save,new object[]{EventArgs.Empty});
+            Check(next.Language=="ja-JP" && next.Reflow,"save selected language");
+        }
+        using(var request=Google.Request("こんにちは","test",next.Language)) {
+            var body=request.Content.ReadAsStringAsync().Result;
+            Check(body.Contains("\"source\":\"ja\"") && body.Contains("\"target\":\"zh-CN\""),"Japanese to Simplified Chinese");
+        }
+        Console.WriteLine("Local OCR: "+string.Join(", ",OcrLanguage.Installed().Select(l=>l.Tag)));
+    }
+
     [STAThread]
     static int Main() {
         try {
+            TestLanguages();
             TestParagraphs();
             var options=new Options();
             options.SetKey("example-test-key");
@@ -69,9 +109,9 @@ static class Tests {
             using (var g = Graphics.FromImage(image))
             using (var font = new Font("Arial",30)) {
                 g.Clear(Color.White);
-                Check(Reader.Read(image,"en-US").GetAwaiter().GetResult()=="","blank OCR");
+                Check(ReadSample(image)=="","blank OCR");
                 g.DrawString("Hello world",font,Brushes.Black,10,10);
-                Check(Reader.Read(image,"en-US").GetAwaiter().GetResult().ToLowerInvariant()=="hello world","English OCR");
+                Check(ReadSample(image).ToLowerInvariant()=="hello world","English OCR");
                 using(var frame=new Frame(new Rectangle(0,0,600,100),image))
                 using(var selection=new Selection(new Rectangle(0,0,600,100),frame)) {
                     Mouse(selection,"Down",400,90);
@@ -107,7 +147,7 @@ static class Tests {
                     Check(window.Controls.OfType<TextBox>().Any(t=>t.UseSystemPasswordChar),"masked settings");
                 }
                 using(var window=new Settings(options,n=>{chosen=n;return null;})) {
-                    var fonts=window.Controls.OfType<ComboBox>().Single();
+                    var fonts=window.Controls.OfType<ComboBox>().Single(c=>c.Name=="font");
                     Check(fonts.Items.Count>1 && fonts.SelectedIndex==0,"installed fonts and default");
                     var preview=window.Controls.OfType<Label>().Single(l=>l.Text.Contains("SnapTrans 123"));
                     string before=preview.Font.Name;
@@ -128,7 +168,7 @@ static class Tests {
                 }
                 using(var restored=new Settings(chosen,n=>null)) {
                     Check(!restored.Controls.OfType<CheckBox>().Single().Checked,"reflow opt-out restored");
-                    Check(restored.Controls.OfType<ComboBox>().Single().Text.Contains(chosen.TranslationFont),"restore font");
+                    Check(restored.Controls.OfType<ComboBox>().Single(c=>c.Name=="font").Text.Contains(chosen.TranslationFont),"restore font");
                 }
                 using(var sample=new Result(new Rectangle(100,100,500,100),()=>{},chosen.TranslationFont)) {
                     sample.Present("山间的风吹过湖面。",true,false);
@@ -164,6 +204,12 @@ static class Tests {
             }
             options.Shortcut=(int)(Keys.Shift|Keys.F9);
             using (var app=new SnapTrans(options)) {
+                using(var menu=new ToolStripMenuItem()) {
+                    var refresh=typeof(SnapTrans).GetMethod("RefreshLanguages",BindingFlags.Instance|BindingFlags.NonPublic);
+                    refresh.Invoke(app,new object[]{menu});
+                    refresh.Invoke(app,new object[]{menu});
+                    Check(menu.DropDownItems.Count==OcrLanguage.Installed().Length,"refresh OCR tray menu");
+                }
                 Check(app.Handle!=IntPtr.Zero,"tray startup and Shift+F9 registration");
             }
             return 0;

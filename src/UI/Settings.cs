@@ -5,11 +5,22 @@ using System.Threading;
 
 sealed class Settings : PanelWindow {
     public static string NameOf(Keys keys) { return new KeysConverter().ConvertToString(keys); }
-    public Settings(Options options,Func<Options,string> save) : base("SnapTrans  ·  设置",490,506) {
-        Caption("框选翻译   /   英文 → 简体中文",12,40).Font=new Font(Font.FontFamily,14,FontStyle.Bold);
-        Caption("全局快捷键    Ctrl / Shift / Alt + 字母、数字或功能键",60,24);
+    public Settings(Options options,Func<Options,string> save,OcrLanguage[] installed=null) : base("SnapTrans  ·  设置",490,506) {
+        Caption("框选翻译   /   翻译为简体中文",12,40).Font=new Font(Font.FontFamily,14,FontStyle.Bold);
+        var languages=installed ?? OcrLanguage.Installed();
+        Put(new Label {Text="全局快捷键"},22,62,182,24);
+        Put(new Label {Text="识别语言（本机 OCR）"},220,62,248,24);
+        var source=Put(new ComboBox {Name="language",DropDownStyle=ComboBoxStyle.DropDownList,
+            DropDownWidth=330},220,88,248,30);
+        source.Items.AddRange(languages);
+        source.SelectedItem=OcrLanguage.Choose(languages,options.Language);
+        if (languages.Length==0) {
+            source.Items.Add("无可用的非中文语言");
+            source.SelectedIndex=0;
+            source.Enabled=false;
+        }
         Keys shortcut=(Keys)options.Shortcut;
-        var field=Put(new TextBox {Text=NameOf(shortcut),ReadOnly=true,ShortcutsEnabled=false,BackColor=Color.White},22,88,446,30);
+        var field=Put(new TextBox {Text=NameOf(shortcut),ReadOnly=true,ShortcutsEnabled=false,BackColor=Color.White},22,88,182,30);
         field.KeyDown+=(s,e)=>{
             e.SuppressKeyPress=true;
             bool function=e.KeyCode>=Keys.F1 && e.KeyCode<=Keys.F12;
@@ -29,7 +40,7 @@ sealed class Settings : PanelWindow {
         try { key.Text=options.GetKey(); } catch { MessageBox.Show("无法解密旧密钥，请重新输入。"); }
         Caption("截图仅在本机识别。填入密钥后，框选的文字将发送到 Google，可能产生费用。留空仅检查识别状态。",194,54);
         Caption("译文字体",254,24);
-        var fonts=Put(new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,
+        var fonts=Put(new ComboBox {Name="font",DropDownStyle=ComboBoxStyle.DropDownList,
             IntegralHeight=false,DropDownHeight=260},22,282,446,30);
         TranslationFonts.Populate(fonts,options.TranslationFont);
         var preview=Caption("山间的风吹过湖面。  SnapTrans 123",317,44);
@@ -49,6 +60,13 @@ sealed class Settings : PanelWindow {
         var reflow=Put(new CheckBox {Text="自动合并英文段落内的换行",Checked=options.Reflow},22,368,446,27);
         var status=Caption("测试连接会向 Google 发送 Hello world。",397,48);
         status.ForeColor=Accent;
+        Action showLanguage=()=>{
+            var selected=source.SelectedItem as OcrLanguage;
+            reflow.Enabled=selected!=null && OcrLanguage.Code(selected.Tag)=="en";
+            status.Text=selected==null ? OcrLanguage.Missing : "测试连接会向 Google 发送 Hello world。";
+        };
+        source.SelectedIndexChanged+=(s,e)=>showLanguage();
+        showLanguage();
         ActionButton("测试连接",22,449,114,false,async (s,e)=>{
             if (key.Text.Trim()=="") {status.Text="请先填入 API Key。";return;}
             var button=(Button)s;
@@ -62,7 +80,7 @@ sealed class Settings : PanelWindow {
         });
         ActionButton("保存并最小化到托盘",270,449,198,true,(s,e)=>{
             try {
-                var next=new Options {Shortcut=(int)shortcut,Language=options.Language,Reflow=reflow.Checked,
+                var next=new Options {Shortcut=(int)shortcut,Language=source.Enabled ? ((OcrLanguage)source.SelectedItem).Tag : options.Language,Reflow=reflow.Checked,
                     TranslationFont=((TranslationFonts.Choice)fonts.SelectedItem).Name};
                 next.SetKey(key.Text.Trim());
                 string error=save(next);
@@ -71,6 +89,6 @@ sealed class Settings : PanelWindow {
             } catch {status.Text="保存失败，请检查当前账户的配置目录权限。";}
         });
         ScaleForDisplay();
-        ActiveControl=key.TextLength==0 ? (Control)key : fonts;
+        ActiveControl=key.TextLength==0 ? (Control)key : source;
     }
 }
