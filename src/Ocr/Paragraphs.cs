@@ -2,30 +2,15 @@ using System;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using Windows.Media.Ocr;
 
 // English OCR reports visual lines, not paragraphs. Keep reading order and use
 // word boxes from the same image so thresholds scale with the screenshot.
 static class Paragraphs {
-    internal sealed class Line {
-        internal readonly string Text;
-        internal readonly double Left,Top,Width,Height;
-        internal Line(string text,double x,double y,double width,double height) {
-            Text=text.Trim();
-            Left=x; Top=y; Width=width; Height=Math.Max(1,height);
-        }
-        internal static Line FromOcr(OcrLine line) {
-            var boxes=line.Words.Select(w=>w.BoundingRect).ToArray();
-            if (boxes.Length==0) return new Line(line.Text,0,0,0,1);
-            double x=boxes.Min(b=>b.Left),y=boxes.Min(b=>b.Top);
-            return new Line(line.Text,x,y,boxes.Max(b=>b.Right)-x,boxes.Max(b=>b.Bottom)-y);
-        }
-    }
     static readonly Regex Item=new Regex(@"^(?:[•●▪◦‣*–—-]|\(?\d{1,3}[.)]|[A-Za-z]\))\s+");
     static readonly Regex Stop=new Regex(@"[.!?…:][""'”’)\]]*$");
     static readonly Regex Suffix=new Regex(@"^(?:tion|tions|ment|ments|ness|ity|ities|ing|able|ible|ly|ance|ence|ically|ation|ations)\b");
 
-    static bool Break(Line a,Line b,double width,double spacing) {
+    static bool Break(TextLine a,TextLine b,double width,double spacing) {
         double h=Math.Max(a.Height,b.Height);
         double step=b.Top+b.Height/2-a.Top-a.Height/2;
         if (step<=0.45*h || step>Math.Min(2.35*h,Math.Max(2.1*h,spacing*1.34))) return true;
@@ -40,7 +25,7 @@ static class Paragraphs {
         return Stop.IsMatch(a.Text) && a.Width<width*0.92;
     }
 
-    internal static string Join(params Line[] input) {
+    internal static string Join(params TextLine[] input) {
         var lines=input.Where(l=>l.Text.Length>0).ToArray();
         if (lines.Length==0) return "";
         double width=lines.Max(l=>l.Width);

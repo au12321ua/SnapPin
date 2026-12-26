@@ -1,0 +1,38 @@
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+sealed class Options {
+    public int Shortcut = (int)(Keys.Control | Keys.Alt | Keys.T);
+    public string Language = "en-US";
+    public bool Reflow = true;
+    public string TranslationFont = "";
+    public string Secret = "";
+
+    static readonly string FilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "SnapTrans", "settings.json");
+
+    public static Options Load() {
+        if (!File.Exists(FilePath)) return new Options();
+        return new JavaScriptSerializer().Deserialize<Options>(File.ReadAllText(FilePath)) ?? new Options();
+    }
+    public void Save() {
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+        var temp = FilePath + ".tmp";
+        File.WriteAllText(temp, new JavaScriptSerializer().Serialize(this));
+        if (File.Exists(FilePath)) File.Replace(temp,FilePath,null);
+        else File.Move(temp,FilePath);
+    }
+    public void SetKey(string value) {
+        Secret = value.Length == 0 ? "" : Convert.ToBase64String(
+            ProtectedData.Protect(Encoding.UTF8.GetBytes(value),null,DataProtectionScope.CurrentUser));
+    }
+    public string GetKey() {
+        return string.IsNullOrEmpty(Secret) ? "" : Encoding.UTF8.GetString(
+            ProtectedData.Unprotect(Convert.FromBase64String(Secret),null,DataProtectionScope.CurrentUser));
+    }
+}

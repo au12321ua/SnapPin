@@ -1,3 +1,4 @@
+param([Parameter(Mandatory)][string]$OutputPath)
 Add-Type -AssemblyName System.Drawing
 $bitmap = [Drawing.Bitmap]::new(64,64)
 $graphics = [Drawing.Graphics]::FromImage($bitmap)
@@ -13,7 +14,7 @@ $graphics.DrawLine($pen,51,36,51,46)
 $graphics.DrawLine($pen,53,46,42,46)
 $stream = [IO.MemoryStream]::new()
 $bitmap.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
-$file = [IO.BinaryWriter]::new([IO.File]::Create("$PSScriptRoot\bin\SnapTrans.ico"))
+$file = [IO.BinaryWriter]::new([IO.File]::Create($OutputPath))
 try {
     $file.Write([byte[]](0,0,1,0,1,0,64,64,0,0,1,0,32,0))
     $file.Write([int]$stream.Length)

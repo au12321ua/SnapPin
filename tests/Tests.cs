@@ -23,13 +23,16 @@ static class Tests {
         }
     }
     static void TestParagraphs() {
+        var lines=new[]{new TextLine("星の光が海の向こうから",0,0,200,20),
+                        new TextLine("ゆっくり届いてくる。",0,30,200,20)};
+        Check(Reader.Format(lines,"ja-JP",true)=="星の光が海の向こうから\nゆっくり届いてくる。","non-English skips English reflow");
         Check(new JavaScriptSerializer().Deserialize<Options>("{}").Reflow,"existing settings use reflow");
-        Check(Paragraphs.Join(new Paragraphs.Line("A chapter",0,0,100,20),
-            new Paragraphs.Line("This example includes a long descrip-",0,32,410,20),
-            new Paragraphs.Line("tion of real-",0,64,160,20),
-            new Paragraphs.Line("time translation.",0,96,200,20),
-            new Paragraphs.Line("1. First point",0,128,140,20),
-            new Paragraphs.Line("2. Second point",0,160,160,20))==
+        Check(Paragraphs.Join(new TextLine("A chapter",0,0,100,20),
+            new TextLine("This example includes a long descrip-",0,32,410,20),
+            new TextLine("tion of real-",0,64,160,20),
+            new TextLine("time translation.",0,96,200,20),
+            new TextLine("1. First point",0,128,140,20),
+            new TextLine("2. Second point",0,160,160,20))==
             "A chapter\nThis example includes a long description of real-time translation.\n1. First point\n2. Second point","heading, hyphenation and lists");
         using(var image=new Bitmap(850,240))
         using(var g=Graphics.FromImage(image))

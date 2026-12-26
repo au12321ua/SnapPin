@@ -8,13 +8,13 @@
 
 ## 从框选到译文
 
-![框选英文 Hello world，选区外的内容变暗](docs/selection.png)
+![框选英文 Hello world，选区外的内容变暗](docs/images/selection.png)
 
-![短句会显示在紧凑的译文浮窗中](docs/translation.png)
+![短句会显示在紧凑的译文浮窗中](docs/images/translation.png)
 
 长段落会自动展开。可以拖动、调整大小、选中文字，或一键复制整段译文。
 
-![段落译文浮窗](docs/paragraph.png)
+![段落译文浮窗](docs/images/paragraph.png)
 
 以上界面由应用使用示例文字渲染。SnapTrans 不会把你的截图写进项目目录。
 
@@ -29,7 +29,7 @@
 <details>
 <summary>查看设置界面</summary>
 
-![快捷键、密钥、字体预览和段落选项](docs/settings.png)
+![快捷键、密钥、字体预览和段落选项](docs/images/settings.png)
 
 </details>
 
@@ -67,6 +67,19 @@
 | 无法识别英文 | 检查 Windows 是否安装了英语 OCR 语言组件，放大文字后重新框选。 |
 | 连接失败或超时 | 检查网络能否访问 `translation.googleapis.com`，并在设置里测试连接。 |
 | HTTP 403 / 429 | 403 请检查 API 授权、密钥限制、结算和配额。429 请稍后重试或检查请求频率。 |
+
+## 项目结构
+
+| 目录 | 内容 |
+| --- | --- |
+| [src/App](src/App) | 程序入口、系统托盘、快捷键和本地配置 |
+| [src/Capture](src/Capture) | 桌面截图、框选与局部重绘 |
+| [src/Ocr](src/Ocr) | Windows 识别器、文字行和英文段落重建 |
+| [src/Translation](src/Translation) | Google 翻译请求与响应解析 |
+| [src/UI](src/UI) | 设置、字体和译文浮窗 |
+| [tests](tests) | 离线回归测试 |
+| [scripts](scripts) | 构建辅助脚本 |
+| [docs](docs) | [OCR 与语言支持](docs/ocr.md)、界面截图 |
 
 ## 从源码构建
 
