@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.log
+.env
+.env.*
+settings.json
+*.pem
+*.pfx
