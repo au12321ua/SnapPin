@@ -7,12 +7,13 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-sealed class SnapTrans : NativeWindow, IDisposable {
+sealed class SnapPin : NativeWindow, IDisposable {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
 
+    internal static readonly Icon AppIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
     Options options;
     readonly NotifyIcon tray;
     readonly ToolStripItem[] commands=new ToolStripItem[3];
@@ -31,13 +32,14 @@ sealed class SnapTrans : NativeWindow, IDisposable {
         Application.SetCompatibleTextRenderingDefault(false);
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         bool first;
+        // Share the lock with older builds so both versions cannot claim the same hotkeys.
         using (var mutex=new Mutex(true,@"Local\SnapTrans.Desktop",out first)) {
-            if (!first) {MessageBox.Show("SnapTrans 已经运行，双击托盘图标打开设置。");return;}
-            using (var app=new SnapTrans()) Application.Run();
+            if (!first) {MessageBox.Show("SnapPin 或旧版 SnapTrans 已在运行。请先从托盘退出原程序。");return;}
+            using (var app=new SnapPin()) Application.Run();
         }
     }
 
-    internal SnapTrans(Options testOptions=null) {
+    internal SnapPin(Options testOptions=null) {
         CreateHandle(new CreateParams());
         try {options=testOptions ?? Options.Load();}
         catch {options=new Options(); MessageBox.Show("设置文件无法读取，已暂时使用默认设置。");}
@@ -58,7 +60,7 @@ sealed class SnapTrans : NativeWindow, IDisposable {
         menu.Opening+=(s,e)=>RefreshLanguages(languages);
         menu.Items.Add("设置",null,(s,e)=>Configure());
         menu.Items.Add("退出",null,(s,e)=>Application.Exit());
-        tray=new NotifyIcon { Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),Visible=true,ContextMenuStrip=menu,Text="SnapTrans" };
+        tray=new NotifyIcon { Icon=AppIcon,Visible=true,ContextMenuStrip=menu,Text="SnapPin" };
         tray.DoubleClick+=(s,e)=>Configure();
         var problem=Apply(options,false);
         if (testOptions!=null) {
@@ -131,7 +133,7 @@ sealed class SnapTrans : NativeWindow, IDisposable {
         options=next;
         for(int i=0;i<keys.Length;i++)
             commands[i].Text=names[i]+"    "+(registered.ContainsKey(keys[i]) && Array.IndexOf(keys,keys[i])==i ? Settings.NameOf(keys[i]) : "未注册");
-        tray.Text="SnapTrans  ·  截图与翻译";
+        tray.Text="SnapPin  ·  截图、贴图与翻译";
         return errors.Count==0 ? null : String.Join("，",errors)+"。请在设置中更换。";
     }
 
@@ -192,7 +194,7 @@ sealed class SnapTrans : NativeWindow, IDisposable {
     async void Translate(Bitmap image,Rectangle area) {
         try {
             var language=OcrLanguage.Choose(OcrLanguage.Installed(),options.Language);
-            if (language==null) {MessageBox.Show(OcrLanguage.Missing,"SnapTrans");return;}
+            if (language==null) {MessageBox.Show(OcrLanguage.Missing,"SnapPin");return;}
             if (result!=null && !result.IsDisposed) result.Close();
             result=new Result(area,Configure,options.TranslationFont);
             result.Show();

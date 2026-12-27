@@ -7,6 +7,7 @@ class PanelWindow : Form {
     public static readonly Color Ink = Color.FromArgb(24,42,64), Accent = Color.FromArgb(0,111,102);
     public PanelWindow(string title,int w,int h) {
         Text = title;
+        Icon = SnapPin.AppIcon;
         AutoScaleMode = AutoScaleMode.None;
         Font = new Font("Microsoft YaHei UI",10,FontStyle.Regular,GraphicsUnit.Point);
         BackColor = Color.White;

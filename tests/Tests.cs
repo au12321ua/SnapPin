@@ -187,7 +187,7 @@ static class Tests {
         using(var sample=new Bitmap(rect.Width,rect.Height)) {
             using(var g=Graphics.FromImage(sample)) {
                 g.Clear(Color.White);
-                g.DrawString("SnapTrans",SystemFonts.CaptionFont,Brushes.Black,130,90);
+                g.DrawString("SnapPin",SystemFonts.CaptionFont,Brushes.Black,130,90);
             }
             using(var frame=new Frame(rect,sample))
             using(var editor=new Selection(rect,frame)) {
@@ -291,9 +291,56 @@ static class Tests {
         }
     }
 
+    static void TestSettingsMigration() {
+        var root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"SnapPin-test-"+Guid.NewGuid().ToString("N")));
+        var oldDir=Path.Combine(root.FullName,"SnapTrans");
+        var newDir=Path.Combine(root.FullName,"SnapPin");
+        var legacy=Path.Combine(oldDir,"settings.json");
+        var current=Path.Combine(newDir,"settings.json");
+        try {
+            var fresh=Options.LoadFrom(root.FullName);
+            Check(fresh.Screenshot==(int)Keys.F1 && !File.Exists(current),"new install keeps setup available");
+            Directory.CreateDirectory(oldDir);
+            File.WriteAllText(legacy,"null");
+            bool invalid=false;
+            try {Options.LoadFrom(root.FullName);} catch(InvalidDataException) {invalid=true;}
+            Check(invalid && !File.Exists(current),"invalid legacy data does not create settings");
+            var old=new Options {Screenshot=(int)(Keys.Control|Keys.F7),Paste=(int)Keys.F8,
+                Toggle=(int)Keys.F9,Language="ja-JP",Reflow=false,TranslationFont="SimSun"};
+            old.SetKey("migration-test-only");
+            var json=new JavaScriptSerializer().Serialize(old);
+            File.WriteAllText(legacy,json);
+            // A directory that cannot be created must not prevent reading the existing settings.
+            File.WriteAllText(newDir,"blocked");
+            Check(Options.LoadFrom(root.FullName).Secret==old.Secret,"legacy settings usable if import cannot be written");
+            File.Delete(newDir);
+            var loaded=Options.LoadFrom(root.FullName);
+            Check(loaded.Screenshot==old.Screenshot && loaded.Paste==old.Paste && loaded.Toggle==old.Toggle &&
+                loaded.Language==old.Language && !loaded.Reflow && loaded.TranslationFont==old.TranslationFont,
+                "import hotkeys, language, reflow and font");
+            Check(loaded.GetKey()=="migration-test-only" && loaded.Secret==old.Secret &&
+                File.ReadAllText(current)==json && File.ReadAllText(legacy)==json && !json.Contains("migration-test-only"),
+                "import preserves protected key and legacy file");
+            File.WriteAllText(current,"{\"Language\":\"ko-KR\",\"Secret\":\"\"}");
+            var latest=Options.LoadFrom(root.FullName);
+            Check(latest.Language=="ko-KR" && latest.GetKey()=="" && File.ReadAllText(legacy)==json,
+                "existing SnapPin settings win, even after removing the key");
+        } finally {
+            File.Delete(legacy);
+            if (File.Exists(newDir)) File.Delete(newDir);
+            if (Directory.Exists(newDir)) {
+                File.Delete(current);
+                Directory.Delete(newDir);
+            }
+            if (Directory.Exists(oldDir)) Directory.Delete(oldDir);
+            root.Delete();
+        }
+    }
+
     [STAThread]
     static int Main() {
         try {
+            TestSettingsMigration();
             TestScreenshots();
             TestRapidZoom();
             TestLanguages();
@@ -360,7 +407,7 @@ static class Tests {
                 using(var window=new Settings(options,n=>{chosen=n;return null;})) {
                     var fonts=window.Controls.OfType<ComboBox>().Single(c=>c.Name=="font");
                     Check(fonts.Items.Count>1 && fonts.SelectedIndex==0,"installed fonts and default");
-                    var preview=window.Controls.OfType<Label>().Single(l=>l.Text.Contains("SnapTrans 123"));
+                    var preview=window.Controls.OfType<Label>().Single(l=>l.Text.Contains("SnapPin 123"));
                     string before=preview.Font.Name;
                     var available=fonts.Items.Cast<TranslationFonts.Choice>();
                     var choice=available.FirstOrDefault(c=>c.Name=="SimSun") ?? available.First(c=>c.Name=="Arial");
@@ -387,7 +434,7 @@ static class Tests {
                     Check(selectedFont.FontFamily.GetName(1033)==chosen.TranslationFont,"result uses selected font");
                     Preview(sample,"font-result");
                 }
-                using(var fallback=TranslationFonts.Create("MissingFont_SnapTrans_404",12,SystemFonts.MessageBoxFont))
+                using(var fallback=TranslationFonts.Create("MissingFont_SnapPin_404",12,SystemFonts.MessageBoxFont))
                     Check(fallback.Name==SystemFonts.MessageBoxFont.Name,"missing font fallback");
                 using(var result=new Result(new Rectangle(100,100,500,100),()=>{})) {
                     var task=result.Run(new Bitmap(image),options);
@@ -416,18 +463,18 @@ static class Tests {
             options.Screenshot=(int)(Keys.Control|Keys.Shift|Keys.F7);
             options.Paste=(int)(Keys.Control|Keys.Shift|Keys.F8);
             options.Toggle=(int)(Keys.Control|Keys.Shift|Keys.F9);
-            using (var app=new SnapTrans(options)) {
+            using (var app=new SnapPin(options)) {
                 using(var menu=new ToolStripMenuItem()) {
-                    var refresh=typeof(SnapTrans).GetMethod("RefreshLanguages",BindingFlags.Instance|BindingFlags.NonPublic);
+                    var refresh=typeof(SnapPin).GetMethod("RefreshLanguages",BindingFlags.Instance|BindingFlags.NonPublic);
                     refresh.Invoke(app,new object[]{menu});
                     refresh.Invoke(app,new object[]{menu});
                     Check(menu.DropDownItems.Count==OcrLanguage.Installed().Length,"refresh OCR tray menu");
                 }
                 Check(app.Handle!=IntPtr.Zero,"tray startup and three global shortcuts");
-                var apply=typeof(SnapTrans).GetMethod("Apply",BindingFlags.Instance|BindingFlags.NonPublic);
+                var apply=typeof(SnapPin).GetMethod("Apply",BindingFlags.Instance|BindingFlags.NonPublic);
                 var conflict=options.WithLanguage(options.Language);
                 conflict.Paste=conflict.Screenshot;
-                Check(SnapTrans.Duplicate(conflict)!=null,"reject duplicate shortcut");
+                Check(SnapPin.Duplicate(conflict)!=null,"reject duplicate shortcut");
                 var swap=options.WithLanguage(options.Language);
                 swap.Paste=options.Screenshot;
                 swap.Screenshot=options.Paste;

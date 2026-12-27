@@ -21,7 +21,7 @@ sealed class Result : PanelWindow {
     int Header {get {return Px(38);}}
     Rectangle ButtonBox(int index) {return new Rectangle(Width-Px(10+index*32),Px(6),Px(28),Px(28));}
 
-    public Result(Rectangle area,Action settings,string translationFont="") : base("SnapTrans",280,100) {
+    public Result(Rectangle area,Action settings,string translationFont="") : base("SnapPin",280,100) {
         fontName=translationFont;
         anchor=area;
         configure=settings;
@@ -174,7 +174,7 @@ sealed class Result : PanelWindow {
         using(var outline=new Pen(Color.FromArgb(189,205,213))) g.DrawRectangle(outline,0,0,Width-1,Height-1);
         g.SmoothingMode=SmoothingMode.AntiAlias;
         using(var dot=new SolidBrush(failed ? Color.DarkOrange : Accent)) g.FillEllipse(dot,Px(18),Px(17),Px(7),Px(7));
-        TextRenderer.DrawText(g,"SnapTrans",Font,new Rectangle(Px(30),Px(5),Px(96),Px(30)),Accent,
+        TextRenderer.DrawText(g,"SnapPin",Font,new Rectangle(Px(30),Px(5),Px(96),Px(30)),Accent,
             TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
         for(int i=1;i<=2;i++) {
             var rect=ButtonBox(i);

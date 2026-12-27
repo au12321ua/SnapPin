@@ -27,7 +27,7 @@ sealed class Pins : IDisposable {
     public void Paste() {
         try {
             using(var image=Clipboard.GetImage()) {
-                if (image==null) {MessageBox.Show("剪贴板里没有图片。","SnapTrans");return;}
+                if (image==null) {MessageBox.Show("剪贴板里没有图片。","SnapPin");return;}
                 var work=Screen.FromPoint(Cursor.Position).WorkingArea;
                 double scale=Math.Min(1,Math.Min(work.Width*.85/image.Width,work.Height*.85/image.Height));
                 int w=Math.Max(1,(int)(image.Width*scale)),h=Math.Max(1,(int)(image.Height*scale));

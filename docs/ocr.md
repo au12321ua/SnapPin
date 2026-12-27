@@ -1,6 +1,6 @@
 # OCR 与语言支持
 
-SnapTrans 在设置和托盘菜单里列出本机可用的非中文 OCR 语言。选中一种后，Windows 按该语言识别，Google 按对应源语言翻译。Google 翻译收到的是 OCR 输出的文字，目标语言为 `zh-CN`。如果识别时已经读错字符，翻译阶段无法查看截图来纠正它们。
+SnapPin 在设置和托盘菜单里列出本机可用的非中文 OCR 语言。选中一种后，Windows 按该语言识别，Google 按对应源语言翻译。Google 翻译收到的是 OCR 输出的文字，目标语言为 `zh-CN`。如果识别时已经读错字符，翻译阶段无法查看截图来纠正它们。
 
 ## 查看本机的识别语言
 
@@ -11,7 +11,7 @@ SnapTrans 在设置和托盘菜单里列出本机可用的非中文 OCR 语言�
     Select-Object LanguageTag, DisplayName
 ~~~
 
-系统支持的语言范围和当前安装的组件可能不同。可按[微软的说明](https://learn.microsoft.com/windows/powertoys/text-extractor#supported-languages)查询或安装 OCR 语言包。安装完成后重新打开托盘菜单，选择新语言。若已保存的语言失效，程序会优先寻找同语种的其他地区版本，然后尝试英语，最后使用列表首项。没有非中文识别器时会在截图前提示，不会发送翻译请求。
+系统支持的语言范围和当前安装的组件可能不同。可按[微软的说明](https://learn.microsoft.com/windows/powertoys/text-extractor#supported-languages)查询或安装 OCR 语言包。安装完成后重新打开托盘菜单，选择新语言。若已保存的语言失效，程序会优先寻找同语种的其他地区版本，然后尝试英语，最后使用列表首项。没有非中文识别器时，截图和贴图仍可使用。选择翻译后程序会提示安装识别组件，不会发送翻译请求。
 
 ## 从截图到译文
 

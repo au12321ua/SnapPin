@@ -34,7 +34,7 @@ sealed class Settings : PanelWindow {
             } else if (e.KeyCode!=Keys.ControlKey && e.KeyCode!=Keys.ShiftKey && e.KeyCode!=Keys.Menu) field.Text="不支持该组合，仍为 "+NameOf(shortcut);
         };
     }
-    public Settings(Options options,Func<Options,string> save,OcrLanguage[] installed=null) : base("SnapTrans  ·  设置",490,568) {
+    public Settings(Options options,Func<Options,string> save,OcrLanguage[] installed=null) : base("SnapPin  ·  设置",490,568) {
         Caption("截图、贴图与翻译",12,40).Font=new Font(Font.FontFamily,14,FontStyle.Bold);
         var languages=installed ?? OcrLanguage.Installed();
         Put(new Label {Text="选区 / 贴图内翻译"},22,62,182,24);
@@ -64,7 +64,7 @@ sealed class Settings : PanelWindow {
         var fonts=Put(new ComboBox {Name="font",DropDownStyle=ComboBoxStyle.DropDownList,
             IntegralHeight=false,DropDownHeight=260},22,344,446,30);
         TranslationFonts.Populate(fonts,options.TranslationFont);
-        var preview=Caption("山间的风吹过湖面。  SnapTrans 123",379,44);
+        var preview=Caption("山间的风吹过湖面。  SnapPin 123",379,44);
         preview.BackColor=Color.FromArgb(242,247,248);
         preview.Padding=new Padding(10,0,0,0);
         preview.AutoEllipsis=true;

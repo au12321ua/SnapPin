@@ -5,7 +5,7 @@ using System.IO;
 using System.Windows.Forms;
 
 static class ImageExport {
-    static string Name() {return "SnapTrans-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");}
+    static string Name() {return "SnapPin-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");}
 
     internal static void Write(Image image,string path) {
         string ext=Path.GetExtension(path).ToLowerInvariant();
@@ -50,17 +50,17 @@ static class ImageExport {
     }
 
     static string TransferFile() {
-        var folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"SnapTrans","Transfers"));
-        foreach(var file in folder.EnumerateFiles("SnapTrans-*.png")) {
+        var folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"SnapPin","Transfers"));
+        foreach(var file in folder.EnumerateFiles("SnapPin-*.png")) {
             try {
                 Guid id;
                 string name=Path.GetFileNameWithoutExtension(file.Name);
-                if (name.StartsWith("SnapTrans-",StringComparison.Ordinal) &&
-                    Guid.TryParseExact(name.Substring("SnapTrans-".Length),"N",out id) &&
+                if (name.StartsWith("SnapPin-",StringComparison.Ordinal) &&
+                    Guid.TryParseExact(name.Substring("SnapPin-".Length),"N",out id) &&
                     file.LastWriteTimeUtc<DateTime.UtcNow.AddDays(-1)) file.Delete();
             } catch(IOException) {} catch(UnauthorizedAccessException) {}
         }
-        return Path.Combine(folder.FullName,"SnapTrans-"+Guid.NewGuid().ToString("N")+".png");
+        return Path.Combine(folder.FullName,"SnapPin-"+Guid.NewGuid().ToString("N")+".png");
     }
     public static bool Copy(Form owner,Image image,bool file=false,bool drag=false) {
         try {
