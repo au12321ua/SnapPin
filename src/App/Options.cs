@@ -6,7 +6,9 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 sealed class Options {
-    public int Shortcut = (int)(Keys.Control | Keys.Alt | Keys.T);
+    public int Screenshot=(int)Keys.F1;
+    public int Paste=(int)Keys.F3;
+    public int Toggle=(int)(Keys.Shift|Keys.F3);
     public string Language = "en-US";
     public bool Reflow = true;
     public string TranslationFont = "";
@@ -21,6 +23,8 @@ sealed class Options {
         copy.Language=tag;
         return copy;
     }
+
+    public static bool Configured {get{return File.Exists(FilePath);}}
 
     public static Options Load() {
         if (!File.Exists(FilePath)) return new Options();

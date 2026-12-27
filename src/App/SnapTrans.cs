@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.Collections.Generic;
+using System.Linq;
 
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -13,11 +15,13 @@ sealed class SnapTrans : NativeWindow, IDisposable {
 
     Options options;
     readonly NotifyIcon tray;
-    readonly ToolStripItem capture;
+    readonly ToolStripItem[] commands=new ToolStripItem[3];
+    readonly Pins pins;
     Settings settings;
     Result result;
     bool selecting;
-    int registered;
+    Selection active;
+    Dictionary<Keys,int> registered=new Dictionary<Keys,int>();
 
     [STAThread]
     static void Main() {
@@ -38,7 +42,17 @@ sealed class SnapTrans : NativeWindow, IDisposable {
         try {options=testOptions ?? Options.Load();}
         catch {options=new Options(); MessageBox.Show("设置文件无法读取，已暂时使用默认设置。");}
         var menu=new ContextMenuStrip();
-        capture=menu.Items.Add("框选翻译",null,(s,e)=>SelectArea());
+        pins=new Pins(Translate);
+        commands[0]=menu.Items.Add("截图",null,(s,e)=>SelectArea());
+        commands[1]=menu.Items.Add("剪贴板贴图",null,(s,e)=>pins.Paste());
+        commands[2]=menu.Items.Add("显示 / 隐藏本组",null,(s,e)=>pins.Toggle());
+        var groups=new ToolStripMenuItem("贴图组");
+        menu.Items.Add(groups);
+        menu.Opening+=(s,e)=>{
+            groups.Text="贴图组    "+pins.Current.Replace("&","&&")+(pins.Hidden ? "（隐藏）" : "");
+            pins.Menu(groups);
+        };
+        menu.Items.Add(new ToolStripSeparator());
         var languages=new ToolStripMenuItem("识别语言");
         menu.Items.Add(languages);
         menu.Opening+=(s,e)=>RefreshLanguages(languages);
@@ -51,8 +65,8 @@ sealed class SnapTrans : NativeWindow, IDisposable {
             if (problem!=null) throw new Exception(problem);
             return;
         }
-        if (problem!=null) MessageBox.Show(problem);
-        if (problem!=null || String.IsNullOrEmpty(options.Secret)) Configure();
+        if (problem!=null) {MessageBox.Show(problem);Configure();}
+        else if (!Options.Configured) Configure();
     }
 
     void RefreshLanguages(ToolStripMenuItem menu) {
@@ -73,28 +87,52 @@ sealed class SnapTrans : NativeWindow, IDisposable {
         }
     }
 
+    bool Register(int id,Keys keys) {
+        uint mods=0x4000;
+        if ((keys & Keys.Control)!=0) mods|=2;
+        if ((keys & Keys.Alt)!=0) mods|=1;
+        if ((keys & Keys.Shift)!=0) mods|=4;
+        return RegisterHotKey(Handle,id,mods,(uint)(keys & Keys.KeyCode));
+    }
+    static Keys[] Bindings(Options next) {
+        return new[]{(Keys)next.Screenshot,(Keys)next.Paste,(Keys)next.Toggle};
+    }
+    internal static string Duplicate(Options next) {
+        var keys=Bindings(next);
+        return keys.Distinct().Count()==keys.Length ? null : "快捷键重复，请为每项操作选择不同的组合。";
+    }
     string Apply(Options next,bool persist) {
-        bool change=registered==0 || next.Shortcut!=options.Shortcut;
-        int id=registered==1 ? 2 : 1;
-        var keys=(Keys)next.Shortcut;
-        if (change) {
-            uint mods=0x4000;
-            if ((keys & Keys.Control)!=0) mods|=2;
-            if ((keys & Keys.Alt)!=0) mods|=1;
-            if ((keys & Keys.Shift)!=0) mods|=4;
-            if (!RegisterHotKey(Handle,id,mods,(uint)(keys & Keys.KeyCode)))
-                return "快捷键已被占用或不可用，请更换组合键。";
-        }
-        try { if (persist) next.Save(); }
-        catch { if (change) UnregisterHotKey(Handle,id); throw; }
-        if (change) {
-            if (registered!=0) UnregisterHotKey(Handle,registered);
-            registered=id;
+        var duplicate=Duplicate(next);
+        if (persist && duplicate!=null) return duplicate;
+        var keys=Bindings(next);
+        var names=new[]{"截图","剪贴板贴图","显示 / 隐藏本组"};
+        var errors=new List<string>();
+        var pending=new Dictionary<Keys,int>();
+        // Keep the old bindings live until all replacements are registered and saved.
+        try {
+            for(int i=0;i<keys.Length;i++) {
+                var key=keys[i];
+                if (key==(Keys.Control|Keys.T)) {errors.Add("Ctrl+T 用于在选区或贴图内翻译");continue;}
+                if (pending.ContainsKey(key)) {errors.Add(names[i]+" 与其他快捷键重复");continue;}
+                int id;
+                if (registered.TryGetValue(key,out id)) {pending.Add(key,id);continue;}
+                id=1;
+                while(registered.ContainsValue(id) || pending.ContainsValue(id)) id++;
+                if (Register(id,key)) pending.Add(key,id);
+                else errors.Add(names[i]+" "+Settings.NameOf(key)+" 已被占用或不可用");
+            }
+            if (persist && errors.Count>0) return String.Join("，",errors);
+            if (persist) next.Save();
+            foreach(var id in registered.Values.Except(pending.Values)) UnregisterHotKey(Handle,id);
+            registered=pending;
+        } finally {
+            foreach(var id in pending.Values.Except(registered.Values)) UnregisterHotKey(Handle,id);
         }
         options=next;
-        capture.Text="框选翻译    "+Settings.NameOf(keys);
-        tray.Text="SnapTrans  ·  "+Settings.NameOf(keys);
-        return null;
+        for(int i=0;i<keys.Length;i++)
+            commands[i].Text=names[i]+"    "+(registered.ContainsKey(keys[i]) && Array.IndexOf(keys,keys[i])==i ? Settings.NameOf(keys[i]) : "未注册");
+        tray.Text="SnapTrans  ·  截图与翻译";
+        return errors.Count==0 ? null : String.Join("，",errors)+"。请在设置中更换。";
     }
 
     void Configure() {
@@ -106,44 +144,68 @@ sealed class SnapTrans : NativeWindow, IDisposable {
     }
 
     protected override void WndProc(ref Message msg) {
-        if (msg.Msg==0x312 && msg.WParam.ToInt32()==registered) SelectArea();
-        else base.WndProc(ref msg);
+        if (msg.Msg!=0x312) {base.WndProc(ref msg);return;}
+        int id=msg.WParam.ToInt32();
+        var key=registered.FirstOrDefault(pair=>pair.Value==id).Key;
+        if (key==Keys.None) return;
+        if (settings!=null && !settings.IsDisposed) {settings.RegisteredKey(key);return;}
+        if (selecting) {
+            if (active!=null && (int)key==options.Paste) active.PinSelection();
+            return;
+        }
+        if ((int)key==options.Paste) pins.Paste();
+        else if ((int)key==options.Toggle) pins.Toggle();
+        else SelectArea();
     }
 
-    async void SelectArea() {
+    void SelectArea() {
         if (selecting) return;
         selecting=true;
-        bool released=false;
         try {
             bool closing=result!=null && !result.IsDisposed;
             if (closing) result.Close();
             if (settings!=null && !settings.IsDisposed) { settings.Activate(); return; }
-            var language=OcrLanguage.Choose(OcrLanguage.Installed(),options.Language);
-            if (language==null) {MessageBox.Show(OcrLanguage.Missing,"SnapTrans");return;}
-            var current=options.WithLanguage(language.Tag);
             if (closing || tray.ContextMenuStrip.Visible) DwmFlush();
             var screen=SystemInformation.VirtualScreen;
             Rectangle area;
             Bitmap crop;
+            ShotAction action;
+            Ink marks;
             using (var image=new Frame(screen)) {
                 using (var select=new Selection(screen,image)) {
+                    active=select;
                     if (select.ShowDialog()!=DialogResult.OK) return;
                     area=select.Area;
-                    crop=image.Crop(area);
+                    action=select.Action;
+                    if (action!=ShotAction.Pin && action!=ShotAction.Translate) return;
+                    marks=select.Marks;
+                    crop=action==ShotAction.Pin ? image.Crop(area) : select.Output();
                 }
             }
             area.Offset(screen.Location);
+            if (action==ShotAction.Pin) pins.Add(crop,area,marks);
+            else Translate(crop,area);
+        } catch (Exception ex) {MessageBox.Show("截图失败，请重试。\n"+ex.Message);}
+        finally {active=null;selecting=false;}
+    }
+
+    async void Translate(Bitmap image,Rectangle area) {
+        try {
+            var language=OcrLanguage.Choose(OcrLanguage.Installed(),options.Language);
+            if (language==null) {MessageBox.Show(OcrLanguage.Missing,"SnapTrans");return;}
+            if (result!=null && !result.IsDisposed) result.Close();
             result=new Result(area,Configure,options.TranslationFont);
             result.Show();
-            released=true;
-            selecting=false;
-            await result.Run(crop,current);
-        } catch (Exception ex) {MessageBox.Show("截图失败，请重试。\n"+ex.Message);}
-        finally {if (!released) selecting=false;}
+            var task=result.Run(image,options.WithLanguage(language.Tag));
+            image=null; // Result owns the bitmap during OCR.
+            await task;
+        } catch(Exception ex) {MessageBox.Show("翻译失败。\n"+ex.Message);}
+        finally {if(image!=null) image.Dispose();}
     }
 
     public void Dispose() {
-        if (registered!=0) UnregisterHotKey(Handle,registered);
+        foreach(var id in registered.Values) UnregisterHotKey(Handle,id);
+        pins.Dispose();
         tray.Visible=false;
         tray.ContextMenuStrip.Dispose();
         tray.Dispose();

@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Linq;
+using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
@@ -11,8 +12,8 @@ static class Tests {
         Console.WriteLine("PASS " + name);
     }
 
-    static void Mouse(Selection selection, string action, int x, int y) {
-        typeof(Selection).GetMethod("OnMouse"+action,BindingFlags.Instance|BindingFlags.NonPublic)
+    static void Mouse(Form selection, string action, int x, int y) {
+        selection.GetType().GetMethod("OnMouse"+action,BindingFlags.Instance|BindingFlags.NonPublic)
             .Invoke(selection,new object[]{new MouseEventArgs(MouseButtons.Left,1,x,y,0)});
     }
 
@@ -87,9 +88,214 @@ static class Tests {
         Console.WriteLine("Local OCR: "+string.Join(", ",OcrLanguage.Installed().Select(l=>l.Tag)));
     }
 
+    static void TestExport(Bitmap output) {
+        var folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")));
+        var png=Path.Combine(folder.FullName,"截图.png");
+        var jpg=Path.Combine(folder.FullName,"截图.jpg");
+        try {
+            using(var stream=new MemoryStream()) {
+                var data=ImageExport.Data(output,stream);
+                Check(data.ContainsImage() && data.GetImage().Size==output.Size && !data.ContainsFileDropList(),"image copy without files");
+                using(var decoded=new Bitmap((Stream)data.GetData("PNG")))
+                    Check(decoded.Size==output.Size && decoded.GetPixel(195,102).G<150,"clipboard PNG includes ink");
+            }
+            using(var stream=new MemoryStream()) {
+                var data=ImageExport.Data(output,stream,png);
+                Check(data.GetFileDropList()[0]==png && data.ContainsImage(),"file drop with bitmap fallback");
+                using(var decoded=new Bitmap(png)) Check(decoded.Size==output.Size,"file drop PNG");
+            }
+            ImageExport.Write(output,png);
+            ImageExport.Write(output,jpg);
+            using(var decoded=new Bitmap(png)) Check(decoded.GetPixel(195,102).G<150,"replace PNG with annotations");
+            using(var decoded=new Bitmap(jpg)) Check(decoded.Size==output.Size &&
+                decoded.RawFormat.Guid==System.Drawing.Imaging.ImageFormat.Jpeg.Guid,"save JPEG");
+        } finally {
+            File.Delete(png);
+            File.Delete(jpg);
+            folder.Delete();
+        }
+    }
+
+    static void TestRapidZoom() {
+        using(var pins=new Pins((bitmap,area)=>bitmap.Dispose())) {
+            var image=new Bitmap(1920,1080,System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            using(var g=Graphics.FromImage(image)) {
+                g.Clear(Color.White);
+                g.FillRectangle(Brushes.Navy,800,450,320,180);
+                g.FillRectangle(Brushes.Red,20,20,100,100);
+            }
+            using(var preview=new Bitmap(960,540,System.Drawing.Imaging.PixelFormat.Format32bppRgb)) {
+                using(var g=Graphics.FromImage(preview))
+                    Check(ZoomPreview.Draw(g,image,preview.Size),"fast opaque preview available");
+                Check(preview.GetPixel(30,30).G==0 && preview.GetPixel(30,30).R==255 &&
+                    preview.GetPixel(480,270).B==128 && preview.GetPixel(30,510).G==255,
+                    "zoom preview preserves orientation, colors and scale");
+            }
+            var pin=pins.Add(image,new Rectangle(0,0,1920,1080));
+            var wheel=typeof(Pin).GetMethod("OnMouseWheel",BindingFlags.Instance|BindingFlags.NonPublic);
+            var original=pin.Bounds;
+            int frames=0;
+            pin.Paint+=(sender,e)=>frames++;
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            for(int i=0;i<24;i++) {
+                wheel.Invoke(pin,new object[]{new MouseEventArgs(MouseButtons.None,0,0,0,i%8<4 ? -120 : 120)});
+            }
+            watch.Stop();
+            Console.WriteLine("1080p wheel burst: {0} paints, {1} ms",frames,watch.ElapsedMilliseconds);
+            Check(frames>=24 && pin.Bounds==original,"rapid wheel redraw and zoom round trip");
+        }
+    }
+
+    static void DragEdge(Selection editor,int x,int y,int dx,int dy) {
+        Mouse(editor,"Down",x,y);
+        Mouse(editor,"Move",x+dx,y+dy);
+        Mouse(editor,"Up",x+dx,y+dy);
+    }
+    static void TestEdges(Selection editor) {
+        var original=editor.Area;
+        for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++) {
+            if (i==0 && j==0) continue;
+            int x=385+285*i,y=145+95*j;
+            DragEdge(editor,x,y,i*9,j*7);
+            var expected=Rectangle.FromLTRB(100+Math.Min(0,i*9),50+Math.Min(0,j*7),
+                670+Math.Max(0,i*9),240+Math.Max(0,j*7));
+            Check(editor.Area==expected,"resize edge "+i+","+j);
+            using(var crop=editor.Output())
+                Check(crop.GetPixel(145-expected.Left,130-expected.Top).G<100,"ink stays aligned");
+            DragEdge(editor,x+i*9,y+j*7,-i*9,-j*7);
+            Check(editor.Area==original,"restore selection");
+        }
+        DragEdge(editor,102,52,-1,-1);
+        Check(editor.Area==new Rectangle(99,49,571,191),"one pixel adjustment without snapping");
+        DragEdge(editor,99,49,-200,-200);
+        Check(editor.Area.Location==Point.Empty,"resize clamps to desktop");
+        DragEdge(editor,0,0,100,50);
+        DragEdge(editor,670,240,-800,-300);
+        Check(editor.Area.Size==new Size(4,4),"resize minimum");
+        DragEdge(editor,104,54,566,186);
+        using(var crop=editor.Output())
+            Check(editor.Area==original && crop.GetPixel(45,80).G<100,"expand restores hidden ink");
+    }
+
+    static void TestScreenshots() {
+        var serializer=new JavaScriptSerializer();
+        var defaults=serializer.Deserialize<Options>("{\"Shortcut\":393300,\"Language\":\"ja-JP\"}");
+        Check(defaults.Language=="ja-JP" && !serializer.Serialize(defaults).Contains("Shortcut"),"retire old translation shortcut without losing preferences");
+        Check(defaults.Screenshot==(int)Keys.F1 && defaults.Paste==(int)Keys.F3 &&
+            defaults.Toggle==(int)(Keys.Shift|Keys.F3),"legacy shortcut defaults");
+        var rect=new Rectangle(0,0,800,350);
+        using(var sample=new Bitmap(rect.Width,rect.Height)) {
+            using(var g=Graphics.FromImage(sample)) {
+                g.Clear(Color.White);
+                g.DrawString("SnapTrans",SystemFonts.CaptionFont,Brushes.Black,130,90);
+            }
+            using(var frame=new Frame(rect,sample))
+            using(var editor=new Selection(rect,frame)) {
+                Mouse(editor,"Down",100,50);
+                Mouse(editor,"Up",670,240);
+                Check(editor.DialogResult==DialogResult.None,"screenshot waits for an action");
+                var bar=editor.Controls.OfType<ToolStrip>().Single();
+                var move=bar.Items.OfType<ToolStripButton>().Single(t=>t.Text=="移动");
+                var pen=bar.Items.OfType<ToolStripButton>().Single(t=>t.Text=="画笔");
+                Check(move.Checked && !pen.Checked,"selection defaults to move");
+                DragEdge(editor,130,130,25,15);
+                Check(editor.Area==new Rectangle(125,65,570,190),"drag inside moves selection");
+                using(var crop=editor.Output()) Check(crop.GetPixel(20,75).G==255,"move creates no ink");
+                DragEdge(editor,200,150,-800,-350);
+                Check(editor.Area==new Rectangle(0,0,570,190),"move clamps to desktop");
+                DragEdge(editor,200,150,100,50);
+                pen.PerformClick();
+                Check(pen.Checked && !move.Checked,"opt into pen");
+                Mouse(editor,"Down",130,130);
+                Mouse(editor,"Move",160,130);
+                Mouse(editor,"Up",190,130);
+                using(var output=editor.Output())
+                    Check(output.Size==new Size(570,190) && output.GetPixel(45,80).G<100,"pen in crop coordinates");
+                pen.PerformClick();
+                Check(move.Checked && !pen.Checked,"click active tool to return to move");
+                DragEdge(editor,200,160,10,20);
+                using(var crop=editor.Output()) Check(crop.GetPixel(35,60).G<100,"moving crop keeps marks on source");
+                DragEdge(editor,200,160,-10,-20);
+                TestEdges(editor);
+                bar.Items.Cast<ToolStripItem>().Single(t=>t.Text=="撤销").PerformClick();
+                using(var output=editor.Output()) Check(output.GetPixel(45,80).G==255,"undo restores pixels");
+                bar.Items.Cast<ToolStripItem>().Single(t=>t.Text=="重做").PerformClick();
+                bar.Items.OfType<ToolStripButton>().Single(t=>t.Text=="矩形").PerformClick();
+                Mouse(editor,"Down",118,78);
+                Mouse(editor,"Up",240,148);
+                bar.Items.OfType<ToolStripButton>().Single(t=>t.Text=="箭头").PerformClick();
+                Mouse(editor,"Down",345,185);
+                Mouse(editor,"Up",246,120);
+                editor.Show();
+                editor.Update();
+                Check(bar.Visible && editor.ClientRectangle.Contains(bar.Bounds) &&
+                    bar.Items.Cast<ToolStripItem>().All(t=>t.Placement==ToolStripItemPlacement.Main),"toolbar visible");
+                move.PerformClick();
+                Preview(editor,"editor");
+                editor.Hide();
+                using(var output=editor.Output())
+                    Check(output.GetPixel(45,80).G<100 && output.GetPixel(18,60).G<100 &&
+                        output.GetPixel(195,102).G<150,"redo, rectangle and arrow");
+                bar.Items.Cast<ToolStripItem>().Single(t=>t.Text=="贴图").PerformClick();
+                Check(editor.DialogResult==DialogResult.OK && editor.Action==ShotAction.Pin,"pin action");
+                bool translated=false;
+                using(var pins=new Pins((image,area)=>{
+                    using(image) translated=image.Size==editor.Area.Size && image.GetPixel(45,80).G<100;
+                })) {
+                    var pin=pins.Add(frame.Crop(editor.Area),editor.Area,editor.Marks);
+                    using(var output=pin.Output()) {
+                        TestExport(output);
+                        Check(output.GetPixel(195,102).G<150,"preserve marks on pin");
+                    }
+                    editor.Marks.Undo();
+                    using(var output=pin.Output()) Check(output.GetPixel(195,102).G==255,"undo after pinning");
+                    Check(pin.TopMost && pin.Visible && pin.Bounds==editor.Area,"pin position");
+                    int paints=0;
+                    pin.Paint+=(sender,evt)=>paints++;
+                    pin.ResizeAt(new Point(100,50),.5);
+                    Check(paints>0,"shrink repaints synchronously");
+                    pin.ResizeAt(new Point(50,25),1);
+                    Check(paints>=2 && pin.Bounds==editor.Area,"grow repaints at same anchor");
+                    pin.ResizeAt(new Point(100,50),.5);
+                    Check(pin.Bounds==new Rectangle(150,75,285,95),"zoom at pointer");
+                    using(var output=pin.Output()) Check(output.Size==editor.Area.Size,"pin keeps full resolution");
+                    pin.ContextMenuStrip.Items[1].PerformClick();
+                    Check(translated && pin.Visible,"translation gets a marked full-size copy and keeps the pin");
+                    pin.ContextMenuStrip.Items[2].PerformClick();
+                    Mouse(pin,"Down",50,75);
+                    Mouse(pin,"Move",100,75);
+                    Mouse(pin,"Up",125,75);
+                    using(var output=pin.Output())
+                        Check(output.GetPixel(170,150).G<100,"draw on a zoomed pin");
+                    pin.ContextMenuStrip.Items[2].PerformClick();
+                    Mouse(pin,"Down",20,20);
+                    Mouse(pin,"Move",30,35);
+                    Mouse(pin,"Up",20,20);
+                    Check(pin.Location==new Point(160,90),"drag pin");
+                    pins.Move(pin,"资料");
+                    Check(!pin.Visible,"move to another group");
+                    using(var menu=new ToolStripMenuItem()) {
+                        pins.Menu(menu);
+                        menu.DropDownItems[1].PerformClick();
+                    }
+                    Check(pin.Visible,"switch groups");
+                    pins.Toggle();
+                    Check(!pin.Visible,"hide group");
+                    pins.Toggle();
+                    Check(pin.Visible,"restore group");
+                    pin.Close();
+                    pins.Toggle();
+                    Check(pin.IsDisposed,"remove closed pin");
+                }
+            }
+        }
+    }
+
     [STAThread]
     static int Main() {
         try {
+            TestScreenshots();
+            TestRapidZoom();
             TestLanguages();
             TestParagraphs();
             var options=new Options();
@@ -127,6 +333,10 @@ static class Tests {
                     Check(pixels>0 && pixels<600*100/10,"small drag invalidates under 10% of synthetic image");
                     Mouse(selection,"Up",5,5);
                     Check(selection.Area==new Rectangle(5,5,395,85),"reverse drag");
+                    var command=typeof(Selection).GetMethod("ProcessCmdKey",BindingFlags.Instance|BindingFlags.NonPublic);
+                    Check(selection.DialogResult==DialogResult.None,"release leaves editor open");
+                    command.Invoke(selection,new object[]{new Message(),Keys.Control|Keys.T});
+                    Check(selection.DialogResult==DialogResult.OK && selection.Action==ShotAction.Translate,"Ctrl+T translates selection");
                     using(var crop=frame.Crop(selection.Area))
                         Check(crop.Size==selection.Area.Size && crop.GetPixel(295,45).R>240,"crop pixels");
                 }
@@ -138,7 +348,8 @@ static class Tests {
                 }
                 Options chosen=null;
                 using(var window=new Settings(options,n=>null)) {
-                    var input=window.Controls.OfType<TextBox>().Single(t=>t.ReadOnly);
+                    Check(window.Controls.OfType<TextBox>().Count(t=>t.ReadOnly)==3,"three editable global shortcuts");
+                    var input=window.Controls.OfType<TextBox>().First(t=>t.ReadOnly);
                     foreach(var shortcut in new[]{Keys.Shift|Keys.T,Keys.Control|Keys.Shift|Keys.S,Keys.Shift|Keys.F9}) {
                         typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic)
                             .Invoke(input,new object[]{new KeyEventArgs(shortcut)});
@@ -202,7 +413,9 @@ static class Tests {
 
                 }
             }
-            options.Shortcut=(int)(Keys.Shift|Keys.F9);
+            options.Screenshot=(int)(Keys.Control|Keys.Shift|Keys.F7);
+            options.Paste=(int)(Keys.Control|Keys.Shift|Keys.F8);
+            options.Toggle=(int)(Keys.Control|Keys.Shift|Keys.F9);
             using (var app=new SnapTrans(options)) {
                 using(var menu=new ToolStripMenuItem()) {
                     var refresh=typeof(SnapTrans).GetMethod("RefreshLanguages",BindingFlags.Instance|BindingFlags.NonPublic);
@@ -210,7 +423,15 @@ static class Tests {
                     refresh.Invoke(app,new object[]{menu});
                     Check(menu.DropDownItems.Count==OcrLanguage.Installed().Length,"refresh OCR tray menu");
                 }
-                Check(app.Handle!=IntPtr.Zero,"tray startup and Shift+F9 registration");
+                Check(app.Handle!=IntPtr.Zero,"tray startup and three global shortcuts");
+                var apply=typeof(SnapTrans).GetMethod("Apply",BindingFlags.Instance|BindingFlags.NonPublic);
+                var conflict=options.WithLanguage(options.Language);
+                conflict.Paste=conflict.Screenshot;
+                Check(SnapTrans.Duplicate(conflict)!=null,"reject duplicate shortcut");
+                var swap=options.WithLanguage(options.Language);
+                swap.Paste=options.Screenshot;
+                swap.Screenshot=options.Paste;
+                Check(apply.Invoke(app,new object[]{swap,false})==null,"swap registered shortcuts");
             }
             return 0;
         } catch(Exception ex) {Console.WriteLine(ex);return 1;}
