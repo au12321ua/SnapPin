@@ -9,6 +9,17 @@ sealed class Options {
     public int Screenshot=(int)Keys.F1;
     public int Paste=(int)Keys.F3;
     public int Toggle=(int)(Keys.Shift|Keys.F3);
+    public Keys Translate=Keys.Control|Keys.T;
+    public Keys CopyImage=Keys.Control|Keys.C;
+    public Keys SaveImage=Keys.Control|Keys.S;
+    public Keys CopyFile=Keys.Control|Keys.Shift|Keys.C;
+    public Keys Undo=Keys.Control|Keys.Z;
+    public Keys Redo=Keys.Control|Keys.Y;
+    public Keys PinSelection=Keys.Control|Keys.P;
+    public Keys Pen=Keys.B;
+    public Keys CopyText=Keys.Control|Keys.C;
+    public Keys ZoomIn=Keys.Control|Keys.Oemplus;
+    public Keys ZoomOut=Keys.Control|Keys.OemMinus;
     public string Language = "en-US";
     public bool Reflow = true;
     public string TranslationFont = "";
@@ -17,8 +28,9 @@ sealed class Options {
     static readonly string LocalRoot=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static string SettingsPath(string root) {return Path.Combine(root,"SnapPin","settings.json");}
 
+    public Options Clone() {return (Options)MemberwiseClone();}
     public Options WithLanguage(string tag) {
-        var copy=(Options)MemberwiseClone();
+        var copy=Clone();
         copy.Language=tag;
         return copy;
     }

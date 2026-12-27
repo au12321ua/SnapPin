@@ -16,12 +16,14 @@ sealed class Result : PanelWindow {
     int hover;
     static int points=12;
     readonly string fontName;
+    readonly Options bindings;
     Font contentFont;
     int Px(int value) {return (int)Math.Round(value*scale);}
     int Header {get {return Px(38);}}
     Rectangle ButtonBox(int index) {return new Rectangle(Width-Px(10+index*32),Px(6),Px(28),Px(28));}
 
-    public Result(Rectangle area,Action settings,string translationFont="") : base("SnapPin",280,100) {
+    public Result(Rectangle area,Action settings,string translationFont="",Options options=null) : base("SnapPin",280,100) {
+        bindings=options ?? new Options();
         fontName=translationFont;
         anchor=area;
         configure=settings;
@@ -69,14 +71,15 @@ sealed class Result : PanelWindow {
         else Fit();
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key) {
-        if (key==(Keys.Control|Keys.Oemplus) || key==(Keys.Control|Keys.Add)) {Zoom(1);return true;}
-        if (key==(Keys.Control|Keys.OemMinus) || key==(Keys.Control|Keys.Subtract)) {Zoom(-1);return true;}
-        if (key==(Keys.Control|Keys.C) && ready && body.SelectionLength==0) {Copy();return true;}
+        if (Shortcut.Matches(bindings.ZoomIn,key,ShortcutScope.Result)) {Zoom(1);return true;}
+        if (Shortcut.Matches(bindings.ZoomOut,key,ShortcutScope.Result)) {Zoom(-1);return true;}
+        if (ready && Shortcut.Matches(bindings.CopyText,key,ShortcutScope.Result)) {Copy(true);return true;}
+        if (key==(Keys.Control|Keys.C)) return true;
         if (key==Keys.Escape) {Close();return true;}
         return base.ProcessCmdKey(ref msg,key);
     }
-    void Copy() {
-        try {Clipboard.SetText(body.Text);tip.Show("已复制",this,Width-Px(90),Header,900);}
+    void Copy(bool selection=false) {
+        try {Clipboard.SetText(selection && body.SelectionLength>0 ? body.SelectedText : body.Text);tip.Show("已复制",this,Width-Px(90),Header,900);}
         catch {tip.Show("剪贴板正忙",this,Width-Px(110),Header,1200);}
     }
 
@@ -157,7 +160,7 @@ sealed class Result : PanelWindow {
         if (hover==next) return;
         hover=next;
         Cursor=hover==0 ? Cursors.Default : Cursors.Hand;
-        tip.SetToolTip(this,hover==1 ? "关闭  Esc" : hover==2 ? (ready ? "复制译文  Ctrl+C" : "设置") : "");
+        tip.SetToolTip(this,hover==1 ? "关闭  Esc" : hover==2 ? (ready ? "复制译文  "+Shortcut.Name(bindings.CopyText) : "设置") : "");
         Invalidate();
     }
     protected override void OnMouseLeave(EventArgs e) {hover=0;Cursor=Cursors.Default;Invalidate();}

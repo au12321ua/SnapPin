@@ -16,9 +16,10 @@ sealed class SnapPin : NativeWindow, IDisposable {
     internal static readonly Icon AppIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
     Options options;
     readonly NotifyIcon tray;
-    readonly ToolStripItem[] commands=new ToolStripItem[3];
+    readonly ToolStripItem[] commands=new ToolStripItem[Globals.Length];
     readonly Pins pins;
     Settings settings;
+    ShortcutWindow shortcuts;
     Result result;
     bool selecting;
     Selection active;
@@ -58,6 +59,7 @@ sealed class SnapPin : NativeWindow, IDisposable {
         var languages=new ToolStripMenuItem("识别语言");
         menu.Items.Add(languages);
         menu.Opening+=(s,e)=>RefreshLanguages(languages);
+        menu.Items.Add("快捷键设置…",null,(s,e)=>ConfigureShortcuts());
         menu.Items.Add("设置",null,(s,e)=>Configure());
         menu.Items.Add("退出",null,(s,e)=>Application.Exit());
         tray=new NotifyIcon { Icon=AppIcon,Visible=true,ContextMenuStrip=menu,Text="SnapPin" };
@@ -67,7 +69,7 @@ sealed class SnapPin : NativeWindow, IDisposable {
             if (problem!=null) throw new Exception(problem);
             return;
         }
-        if (problem!=null) {MessageBox.Show(problem);Configure();}
+        if (problem!=null) {MessageBox.Show(problem);ConfigureShortcuts();}
         else if (!Options.Configured) Configure();
     }
 
@@ -76,7 +78,7 @@ sealed class SnapPin : NativeWindow, IDisposable {
         var available=OcrLanguage.Installed();
         var selected=OcrLanguage.Choose(available,options.Language);
         menu.Text="识别语言    "+(selected==null ? "未安装" : selected.Tag);
-        menu.Enabled=selected!=null && (settings==null || settings.IsDisposed);
+        menu.Enabled=selected!=null && shortcuts==null && (settings==null || settings.IsDisposed);
         foreach (var language in available) {
             var item=new ToolStripMenuItem(language.ToString()) {Checked=language==selected};
             item.Click+=(s,e)=>{
@@ -96,34 +98,30 @@ sealed class SnapPin : NativeWindow, IDisposable {
         if ((keys & Keys.Shift)!=0) mods|=4;
         return RegisterHotKey(Handle,id,mods,(uint)(keys & Keys.KeyCode));
     }
-    static Keys[] Bindings(Options next) {
-        return new[]{(Keys)next.Screenshot,(Keys)next.Paste,(Keys)next.Toggle};
-    }
-    internal static string Duplicate(Options next) {
-        var keys=Bindings(next);
-        return keys.Distinct().Count()==keys.Length ? null : "快捷键重复，请为每项操作选择不同的组合。";
-    }
+    static readonly Shortcut[] Globals=Shortcut.All.Where(item=>item.Scope==ShortcutScope.Global).ToArray();
     string Apply(Options next,bool persist) {
-        var duplicate=Duplicate(next);
-        if (persist && duplicate!=null) return duplicate;
-        var keys=Bindings(next);
-        var names=new[]{"截图","剪贴板贴图","显示 / 隐藏本组"};
+        var problem=Shortcut.Validate(next);
+        if (persist && problem!=null) return problem;
+        var keys=Globals.Select(item=>item.Get(next)).ToArray();
         var errors=new List<string>();
+        if (problem!=null) errors.Add(problem);
         var pending=new Dictionary<Keys,int>();
         // Keep the old bindings live until all replacements are registered and saved.
         try {
             for(int i=0;i<keys.Length;i++) {
                 var key=keys[i];
-                if (key==(Keys.Control|Keys.T)) {errors.Add("Ctrl+T 用于在选区或贴图内翻译");continue;}
-                if (pending.ContainsKey(key)) {errors.Add(names[i]+" 与其他快捷键重复");continue;}
+                if (!Globals[i].Supports(key) || pending.ContainsKey(key)) continue;
+                // Do not steal a local command when loading a conflicting legacy configuration.
+                var conflict=Globals[i].Conflict(next);
+                if (conflict!=null && conflict.Scope!=ShortcutScope.Global) continue;
                 int id;
                 if (registered.TryGetValue(key,out id)) {pending.Add(key,id);continue;}
                 id=1;
                 while(registered.ContainsValue(id) || pending.ContainsValue(id)) id++;
                 if (Register(id,key)) pending.Add(key,id);
-                else errors.Add(names[i]+" "+Settings.NameOf(key)+" 已被占用或不可用");
+                else errors.Add(Globals[i].Title+" "+Shortcut.Name(key)+" 已被占用或不可用");
             }
-            if (persist && errors.Count>0) return String.Join("，",errors);
+            if (persist && errors.Count>0) return errors[0]+"。请换一个快捷键。";
             if (persist) next.Save();
             foreach(var id in registered.Values.Except(pending.Values)) UnregisterHotKey(Handle,id);
             registered=pending;
@@ -131,16 +129,30 @@ sealed class SnapPin : NativeWindow, IDisposable {
             foreach(var id in pending.Values.Except(registered.Values)) UnregisterHotKey(Handle,id);
         }
         options=next;
+        pins.Bindings=next;
         for(int i=0;i<keys.Length;i++)
-            commands[i].Text=names[i]+"    "+(registered.ContainsKey(keys[i]) && Array.IndexOf(keys,keys[i])==i ? Settings.NameOf(keys[i]) : "未注册");
+            commands[i].Text=Globals[i].Title+"    "+(registered.ContainsKey(keys[i]) && Array.IndexOf(keys,keys[i])==i ? Shortcut.Name(keys[i]) : "未注册");
         tray.Text="SnapPin  ·  截图、贴图与翻译";
         return errors.Count==0 ? null : String.Join("，",errors)+"。请在设置中更换。";
     }
 
+    void ConfigureShortcuts() {
+        if (selecting) return;
+        if (shortcuts!=null) {shortcuts.Activate();return;}
+        if (result!=null && !result.IsDisposed) result.Close();
+        using(var window=new ShortcutWindow(options,next=>Apply(next,true))) {
+            shortcuts=window;
+            try {window.ShowDialog(settings!=null && !settings.IsDisposed ? settings : null);}
+            finally {shortcuts=null;}
+        }
+        if (settings!=null && !settings.IsDisposed) settings.UpdateSummary(options);
+    }
+
     void Configure() {
+        if (shortcuts!=null) {shortcuts.Activate();return;}
         if (selecting) return;
         if (result!=null && !result.IsDisposed) result.Close();
-        if (settings==null || settings.IsDisposed) settings=new Settings(options,next=>Apply(next,true));
+        if (settings==null || settings.IsDisposed) settings=new Settings(options,next=>Apply(next,true),shortcuts:ConfigureShortcuts);
         settings.Show();
         settings.Activate();
     }
@@ -150,7 +162,8 @@ sealed class SnapPin : NativeWindow, IDisposable {
         int id=msg.WParam.ToInt32();
         var key=registered.FirstOrDefault(pair=>pair.Value==id).Key;
         if (key==Keys.None) return;
-        if (settings!=null && !settings.IsDisposed) {settings.RegisteredKey(key);return;}
+        if (shortcuts!=null) {shortcuts.RegisteredKey(key);return;}
+        if (settings!=null && !settings.IsDisposed) return;
         if (selecting) {
             if (active!=null && (int)key==options.Paste) active.PinSelection();
             return;
@@ -161,6 +174,7 @@ sealed class SnapPin : NativeWindow, IDisposable {
     }
 
     void SelectArea() {
+        if (shortcuts!=null) {shortcuts.Activate();return;}
         if (selecting) return;
         selecting=true;
         try {
@@ -174,7 +188,7 @@ sealed class SnapPin : NativeWindow, IDisposable {
             ShotAction action;
             Ink marks;
             using (var image=new Frame(screen)) {
-                using (var select=new Selection(screen,image)) {
+                using (var select=new Selection(screen,image,options)) {
                     active=select;
                     if (select.ShowDialog()!=DialogResult.OK) return;
                     area=select.Area;
@@ -196,7 +210,7 @@ sealed class SnapPin : NativeWindow, IDisposable {
             var language=OcrLanguage.Choose(OcrLanguage.Installed(),options.Language);
             if (language==null) {MessageBox.Show(OcrLanguage.Missing,"SnapPin");return;}
             if (result!=null && !result.IsDisposed) result.Close();
-            result=new Result(area,Configure,options.TranslationFont);
+            result=new Result(area,Configure,options.TranslationFont,options);
             result.Show();
             var task=result.Run(image,options.WithLanguage(language.Tag));
             image=null; // Result owns the bitmap during OCR.

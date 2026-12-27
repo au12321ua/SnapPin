@@ -22,7 +22,9 @@ sealed class Selection : Form {
     public Ink Marks {get{return ink;}}
     public ShotAction Action {get;private set;}
 
-    public Selection(Rectangle screen, Frame snapshot) {
+    readonly Options bindings;
+    public Selection(Rectangle screen, Frame snapshot,Options options=null) {
+        bindings=options ?? new Options();
         AutoScaleMode=AutoScaleMode.None;
         desktop=snapshot;
         this.screen=screen;
@@ -59,15 +61,13 @@ sealed class Selection : Form {
     protected override bool ProcessCmdKey(ref Message msg,Keys key) {
         if (key==Keys.Escape) {Close();return true;}
         if (bar!=null) {
-            switch(key) {
-                case Keys.Control|Keys.Z: ink.Undo();Invalidate(Area);return true;
-                case Keys.Control|Keys.Y: ink.Redo();Invalidate(Area);return true;
-                case Keys.Control|Keys.C: case Keys.Enter: Finish(ShotAction.Copy);return true;
-                case Keys.Control|Keys.S: Finish(ShotAction.Save);return true;
-                case Keys.Control|Keys.Shift|Keys.C: Finish(ShotAction.CopyFile);return true;
-                case Keys.Control|Keys.T: Finish(ShotAction.Translate);return true;
-                case Keys.Control|Keys.P: Finish(ShotAction.Pin);return true;
-            }
+            if (key==bindings.Undo) {ink.Undo();Invalidate(Area);return true;}
+            if (key==bindings.Redo) {ink.Redo();Invalidate(Area);return true;}
+            if (key==bindings.CopyImage || key==Keys.Enter) {Finish(ShotAction.Copy);return true;}
+            if (key==bindings.SaveImage) {Finish(ShotAction.Save);return true;}
+            if (key==bindings.CopyFile) {Finish(ShotAction.CopyFile);return true;}
+            if (key==bindings.Translate) {Finish(ShotAction.Translate);return true;}
+            if (key==bindings.PinSelection) {Finish(ShotAction.Pin);return true;}
         }
         return base.ProcessCmdKey(ref msg,key);
     }
@@ -97,14 +97,14 @@ sealed class Selection : Form {
             item.BackColor=color;
         }
         bar.Items.Add(colors);
-        bar.Items.Add("撤销",null,(s,e)=>{ink.Undo();Invalidate(Area);}).ToolTipText="撤销 Ctrl+Z";
-        bar.Items.Add("重做",null,(s,e)=>{ink.Redo();Invalidate(Area);}).ToolTipText="重做 Ctrl+Y";
+        bar.Items.Add("撤销",null,(s,e)=>{ink.Undo();Invalidate(Area);}).ToolTipText="撤销 "+Shortcut.Name(bindings.Undo);
+        bar.Items.Add("重做",null,(s,e)=>{ink.Redo();Invalidate(Area);}).ToolTipText="重做 "+Shortcut.Name(bindings.Redo);
         bar.Items.Add(new ToolStripSeparator());
-        bar.Items.Add("翻译",null,(s,e)=>Finish(ShotAction.Translate)).ToolTipText="翻译 Ctrl+T";
-        bar.Items.Add("贴图",null,(s,e)=>Finish(ShotAction.Pin)).ToolTipText="贴图 Ctrl+P";
-        bar.Items.Add("保存",null,(s,e)=>Finish(ShotAction.Save)).ToolTipText="保存 PNG 或 JPG  Ctrl+S";
-        bar.Items.Add("复制文件",null,(s,e)=>Finish(ShotAction.CopyFile)).ToolTipText="复制为 PNG 文件，可粘贴到文件夹  Ctrl+Shift+C";
-        bar.Items.Add("复制",null,(s,e)=>Finish(ShotAction.Copy)).ToolTipText="复制 Ctrl+C";
+        bar.Items.Add("翻译",null,(s,e)=>Finish(ShotAction.Translate)).ToolTipText="翻译 "+Shortcut.Name(bindings.Translate);
+        bar.Items.Add("贴图",null,(s,e)=>Finish(ShotAction.Pin)).ToolTipText="贴图 "+Shortcut.Name(bindings.PinSelection);
+        bar.Items.Add("保存",null,(s,e)=>Finish(ShotAction.Save)).ToolTipText="保存 PNG 或 JPG  "+Shortcut.Name(bindings.SaveImage);
+        bar.Items.Add("复制文件",null,(s,e)=>Finish(ShotAction.CopyFile)).ToolTipText="复制为 PNG 文件，可粘贴到文件夹  "+Shortcut.Name(bindings.CopyFile);
+        bar.Items.Add("复制",null,(s,e)=>Finish(ShotAction.Copy)).ToolTipText="复制 "+Shortcut.Name(bindings.CopyImage);
         bar.Items.Add("取消",null,(s,e)=>Close());
         foreach(ToolStripItem button in bar.Items) {
             if (button is ToolStripSeparator) continue;

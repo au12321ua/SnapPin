@@ -8,6 +8,7 @@ sealed class Pins : IDisposable {
     readonly List<Pin> windows=new List<Pin>();
     readonly List<string> groups=new List<string>{"默认"};
     readonly Action<Bitmap,Rectangle> translate;
+    public Options Bindings=new Options();
     public string Current {get;private set;}
     public bool Hidden {get;private set;}
     public Pins(Action<Bitmap,Rectangle> translate) {
@@ -96,7 +97,9 @@ sealed class Pin : Form {
     readonly Timer settle=new Timer {Interval=110};
     double zoom;
     public string Group;
+    readonly Pins owner;
     public Pin(Pins owner,Bitmap image,Rectangle area,Action<Bitmap,Rectangle> translate,Ink marks) {
+        this.owner=owner;
         ink=marks;
         ink.Tool=Mark.Pen;
         this.image=image;
@@ -114,21 +117,26 @@ sealed class Pin : Form {
         Bounds=area;
         Cursor=Cursors.SizeAll;
         var menu=ContextMenuStrip=new ContextMenuStrip();
-        menu.Items.Add("复制图片    Ctrl+C",null,(s,e)=>Copy());
-        menu.Items.Add("翻译图片    Ctrl+T",null,(s,e)=>Translate());
-        var pen=new ToolStripMenuItem("画笔    B");
-        pen.Click+=(s,e)=>Edit(!editing);
-        menu.Items.Add(pen);
-        menu.Items.Add("撤销    Ctrl+Z",null,(s,e)=>{ink.Undo();Invalidate();});
-        menu.Items.Add("保存图片…    Ctrl+S",null,(s,e)=>SaveImage());
-        menu.Items.Add("复制为 PNG 文件    Ctrl+Shift+C",null,(s,e)=>Copy(true));
+        Command("复制图片",o=>o.CopyImage,()=>Copy());
+        Command("翻译图片",o=>o.Translate,Translate);
+        var pen=Command("画笔",o=>o.Pen,()=>Edit(!editing));
+        Command("撤销",o=>o.Undo,()=>{ink.Undo();Invalidate();});
+        Command("重做",o=>o.Redo,()=>{ink.Redo();Invalidate();});
+        Command("保存图片…",o=>o.SaveImage,SaveImage);
+        Command("复制为 PNG 文件",o=>o.CopyFile,()=>Copy(true));
         menu.Items.Add("按住 Ctrl 拖出图片").Enabled=false;
         menu.Items.Add("恢复原始大小",null,(s,e)=>ResizeAt(new Point(Width/2,Height/2),1));
         var move=new ToolStripMenuItem("移动到贴图组");
         menu.Items.Add(move);
         menu.Opening+=(s,e)=>{pen.Checked=editing;owner.Menu(move,this);};
-        menu.Items.Add("隐藏本组",null,(s,e)=>owner.Toggle());
+        Command("隐藏本组",o=>(Keys)o.Toggle,owner.Toggle);
         menu.Items.Add("关闭贴图    Esc",null,(s,e)=>Close());
+    }
+    ToolStripMenuItem Command(string title,Func<Options,Keys> binding,Action run) {
+        var item=new ToolStripMenuItem(title,null,(s,e)=>run());
+        ContextMenuStrip.Items.Add(item);
+        ContextMenuStrip.Opening+=(s,e)=>item.ShortcutKeyDisplayString=Shortcut.Name(binding(owner.Bindings));
+        return item;
     }
     protected override bool ShowWithoutActivation {get{return true;}}
     protected override void Dispose(bool disposing) {
@@ -151,17 +159,17 @@ sealed class Pin : Form {
     void SaveImage() {using(var copy=Output()) ImageExport.Save(this,copy);}
     void Translate() {translate(Output(),Bounds);}
     protected override bool ProcessCmdKey(ref Message msg,Keys key) {
-        switch(key) {
-            case Keys.Control|Keys.C: Copy();return true;
-            case Keys.Control|Keys.Shift|Keys.C: Copy(true);return true;
-            case Keys.Control|Keys.S: SaveImage();return true;
-            case Keys.Control|Keys.T: Translate();return true;
-            case Keys.Control|Keys.Z: ink.Undo();Invalidate();return true;
-            case Keys.Control|Keys.Y: ink.Redo();Invalidate();return true;
-            case Keys.B: Edit(!editing);return true;
-            case Keys.Escape: if (editing) Edit(false);else Close();return true;
-        }
-        return base.ProcessCmdKey(ref msg,key);
+        var keys=owner.Bindings;
+        if (key==keys.CopyImage) Copy();
+        else if (key==keys.CopyFile) Copy(true);
+        else if (key==keys.SaveImage) SaveImage();
+        else if (key==keys.Translate) Translate();
+        else if (key==keys.Undo) {ink.Undo();Invalidate();}
+        else if (key==keys.Redo) {ink.Redo();Invalidate();}
+        else if (key==keys.Pen) Edit(!editing);
+        else if (key==Keys.Escape) {if (editing) Edit(false);else Close();}
+        else return base.ProcessCmdKey(ref msg,key);
+        return true;
     }
     Point Pixel(Point p) {
         return new Point((int)(p.X*(double)image.Width/Width),(int)(p.Y*(double)image.Height/Height));

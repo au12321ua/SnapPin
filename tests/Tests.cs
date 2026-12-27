@@ -20,7 +20,7 @@ static class Tests {
     static void Preview(Form card,string name) {
         using(var bitmap=new Bitmap(card.Width,card.Height)) {
             card.DrawToBitmap(bitmap,new Rectangle(Point.Empty,card.Size));
-            bitmap.Save("bin/"+name+".png");
+            bitmap.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png"));
         }
     }
     static string ReadSample(Bitmap image,bool reflow=true) {
@@ -337,6 +337,92 @@ static class Tests {
         }
     }
 
+    static bool Command(Control target,Keys key) {
+        var method=target.GetType().GetMethod("ProcessCmdKey",BindingFlags.Instance|BindingFlags.NonPublic);
+        return (bool)method.Invoke(target,new object[]{new Message(),key});
+    }
+    static void TestShortcuts(Options options) {
+        var json=new JavaScriptSerializer();
+        var legacy=json.Deserialize<Options>("{\"Screenshot\":115}");
+        Check(legacy.Screenshot==(int)Keys.F4 && legacy.Translate==(Keys.Control|Keys.T) &&
+            Shortcut.Validate(legacy)==null,"old settings preserve global keys and get local defaults");
+        var custom=options.Clone();
+        custom.Screenshot=(int)custom.Translate;
+        Check(Shortcut.Validate(custom)!=null,"global keys conflict with local keys");
+        custom.Translate=Keys.F6;
+        Check(Shortcut.Validate(custom)==null,"Ctrl+T is free after rebinding translation");
+        custom.Pen=custom.PinSelection;
+        Check(Shortcut.Validate(custom)==null,"disjoint scopes can share a key");
+        custom.CopyText=Keys.Control|Keys.Add;
+        Check(Shortcut.Validate(custom)!=null,"numeric keypad alias conflict");
+        Options chosen=null;
+        using(var window=new ShortcutWindow(options,n=>{chosen=n;return null;})) {
+            window.ShowInTaskbar=false;
+            window.StartPosition=FormStartPosition.Manual;
+            window.Location=new Point(-30000,-30000);
+            window.Show();
+            Preview(window,"shortcuts");
+            Check(window.Controls.OfType<TextBox>().Count()==14,"dedicated shortcut fields");
+            var save=window.Controls.OfType<Button>().Single(b=>b.Text.StartsWith("保存"));
+            var input=window.Controls["截图"];
+            window.ActiveControl=input;
+            var letter=Message.Create(input.Handle,0x100,(IntPtr)Keys.T,IntPtr.Zero);
+            Check(input.PreProcessMessage(ref letter),"focused field handles key messages");
+            Check(input.Text=="F1","global shortcuts reject unmodified letters");
+            foreach(var shortcut in new[]{Keys.Shift|Keys.T,Keys.Control|Keys.Shift|Keys.S,Keys.Shift|Keys.F9}) {
+                Command(input,shortcut);
+                Check(input.Text==Shortcut.Name(shortcut),"record "+shortcut);
+            }
+            window.ActiveControl=window.Controls["翻译图片"];
+            Command(window.ActiveControl,Keys.Control|Keys.S);
+            Check(!save.Enabled && window.ActiveControl.BackColor==Color.MistyRose && options.Translate==(Keys.Control|Keys.T),"conflicting edit is isolated");
+            window.Controls.OfType<Button>().Single(b=>b.Text=="恢复默认").PerformClick();
+            Check(save.Enabled && input.Text=="F1" && window.Controls["翻译图片"].Text==Shortcut.Name(options.Translate),"reset draft");
+            window.ActiveControl=window.Controls["翻译图片"];
+            letter=Message.Create(window.ActiveControl.Handle,0x100,(IntPtr)Keys.T,IntPtr.Zero);
+            Check(window.ActiveControl.PreProcessMessage(ref letter),"plain letter reaches local shortcut recorder");
+            save.PerformClick();
+        }
+        using(var cancel=new ShortcutWindow(options,n=>{throw new Exception("unexpected save");})) {
+            cancel.ActiveControl=cancel.Controls["翻译图片"];
+            Command(cancel.ActiveControl,Keys.F8);
+            cancel.Close();
+            Check(options.Translate==(Keys.Control|Keys.T),"closing shortcut editor discards changes");
+        }
+        chosen=json.Deserialize<Options>(json.Serialize(chosen));
+        Check(chosen.Translate==Keys.T && chosen.CopyImage==options.CopyImage && chosen.Language==options.Language,"custom translation persisted");
+        var rect=new Rectangle(0,0,500,120);
+        using(var bitmap=new Bitmap(rect.Width,rect.Height))
+        using(var frame=new Frame(rect,bitmap))
+        using(var editor=new Selection(rect,frame,chosen)) {
+            Mouse(editor,"Down",5,5);
+            Mouse(editor,"Up",400,90);
+            var bar=editor.Controls.OfType<ToolStrip>().Single();
+            Check(bar.Items.Cast<ToolStripItem>().Single(i=>i.Text=="翻译").ToolTipText=="翻译 T","custom toolbar hint");
+            Command(editor,Keys.Control|Keys.T);
+            Check(editor.DialogResult==DialogResult.None && Command(editor,Keys.T) &&
+                editor.Action==ShotAction.Translate,"selection honors only new translation key");
+        }
+        bool translated=false;
+        using(var pins=new Pins((image,area)=>{image.Dispose();translated=true;})) {
+            var pin=pins.Add(new Bitmap(100,100),new Rectangle(-30000,-30000,100,100));
+            pins.Bindings=chosen;
+            Command(pin,Keys.Control|Keys.T);
+            Check(!translated && Command(pin,Keys.T) && translated,"existing pin honors new translation key");
+            var menu=pin.ContextMenuStrip;
+            typeof(ToolStripDropDown).GetMethod("OnOpening",BindingFlags.Instance|BindingFlags.NonPublic)
+                .Invoke(menu,new object[]{new System.ComponentModel.CancelEventArgs()});
+            Check(((ToolStripMenuItem)menu.Items[1]).ShortcutKeyDisplayString=="T","pin menu reflects binding");
+        }
+        chosen.ZoomIn=Keys.F8;
+        chosen.ZoomOut=Keys.F9;
+        using(var result=new Result(rect,()=>{},options:chosen)) {
+            var body=result.Controls.OfType<TextBox>().Single();
+            var before=body.Font.Size;
+            Check(Command(body,Keys.F8) && body.Font.Size>before && Command(body,Keys.F9) && body.Font.Size==before,"custom zoom from result text");
+        }
+    }
+
     [STAThread]
     static int Main() {
         try {
@@ -371,7 +457,7 @@ static class Tests {
                     Mouse(selection,"Move",5,5);
                     using (var preview=new Bitmap(600,100,System.Drawing.Imaging.PixelFormat.Format32bppRgb)) {
                         selection.DrawToBitmap(preview,selection.ClientRectangle);
-                        preview.Save("bin/selection.png");
+                        preview.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"selection.png"));
                         Check(preview.GetPixel(300,50).R>240 && preview.GetPixel(500,50).R<220,"dim outside selection");
                     }
                     long pixels=0;
@@ -394,15 +480,18 @@ static class Tests {
                     Check(selection.DialogResult!=DialogResult.OK,"cancel tiny selection");
                 }
                 Options chosen=null;
-                using(var window=new Settings(options,n=>null)) {
-                    Check(window.Controls.OfType<TextBox>().Count(t=>t.ReadOnly)==3,"three editable global shortcuts");
-                    var input=window.Controls.OfType<TextBox>().First(t=>t.ReadOnly);
-                    foreach(var shortcut in new[]{Keys.Shift|Keys.T,Keys.Control|Keys.Shift|Keys.S,Keys.Shift|Keys.F9}) {
-                        typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic)
-                            .Invoke(input,new object[]{new KeyEventArgs(shortcut)});
-                        Check(input.Text==Settings.NameOf(shortcut),"shortcut "+shortcut);
-                    }
-                    Check(window.Controls.OfType<TextBox>().Any(t=>t.UseSystemPasswordChar),"masked settings");
+                TestShortcuts(options);
+                using(var settings=new Settings(options,n=>null)) {
+                    Check(settings.Controls.OfType<TextBox>().Single().UseSystemPasswordChar,"only masked key remains in general settings");
+                    settings.ShowInTaskbar=false;
+                    settings.StartPosition=FormStartPosition.Manual;
+                    settings.Location=new Point(-30000,-30000);
+                    settings.Show();
+                    Preview(settings,"settings");
+                    var updated=options.Clone();
+                    updated.Translate=Keys.F6;
+                    settings.UpdateSummary(updated);
+                    Check(settings.Controls.OfType<Label>().Any(l=>l.Text.Contains("翻译  F6")),"updated settings summary");
                 }
                 using(var window=new Settings(options,n=>{chosen=n;return null;})) {
                     var fonts=window.Controls.OfType<ComboBox>().Single(c=>c.Name=="font");
@@ -418,10 +507,14 @@ static class Tests {
                     window.Location=new Point(-30000,-30000);
                     window.Show();
                     Preview(window,"font-settings");
+                    var updated=options.Clone();
+                    updated.Translate=Keys.F6;
+                    window.UpdateSummary(updated);
                     window.Controls.OfType<CheckBox>().Single().Checked=false;
                     var save=window.Controls.OfType<Button>().Single(b=>b.Text.StartsWith("保存"));
                     typeof(Button).GetMethod("OnClick",BindingFlags.Instance|BindingFlags.NonPublic)
                         .Invoke(save,new object[]{EventArgs.Empty});
+                    Check(chosen!=null && chosen.Translate==Keys.F6,"saving general settings retains shortcut edits");
                     Check(chosen!=null && json.Deserialize<Options>(json.Serialize(chosen)).TranslationFont==choice.Name,"font persistence");
                 }
                 using(var restored=new Settings(chosen,n=>null)) {
@@ -471,10 +564,28 @@ static class Tests {
                     Check(menu.DropDownItems.Count==OcrLanguage.Installed().Length,"refresh OCR tray menu");
                 }
                 Check(app.Handle!=IntPtr.Zero,"tray startup and three global shortcuts");
-                var apply=typeof(SnapPin).GetMethod("Apply",BindingFlags.Instance|BindingFlags.NonPublic);
+                const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+                using(var editor=new ShortcutWindow(options,n=>null)) {
+                    editor.ShowInTaskbar=false;
+                    editor.StartPosition=FormStartPosition.Manual;
+                    editor.Location=new Point(-30000,-30000);
+                    editor.Show();
+                    editor.ActiveControl=editor.Controls["翻译图片"];
+                    editor.ActiveControl.Focus();
+                    var current=typeof(SnapPin).GetField("shortcuts",hidden);
+                    current.SetValue(app,editor);
+                    var registered=(System.Collections.Generic.Dictionary<Keys,int>)typeof(SnapPin).GetField("registered",hidden).GetValue(app);
+                    var key=(Keys)options.Screenshot;
+                    var message=Message.Create(app.Handle,0x312,(IntPtr)registered[key],IntPtr.Zero);
+                    typeof(SnapPin).GetMethod("WndProc",hidden).Invoke(app,new object[]{message});
+                    current.SetValue(app,null);
+                    Check(editor.ActiveControl.Text==Shortcut.Name(key) && editor.ActiveControl.BackColor==Color.MistyRose,
+                        "registered global shortcut routed to focused recorder");
+                }
+                var apply=typeof(SnapPin).GetMethod("Apply",hidden);
                 var conflict=options.WithLanguage(options.Language);
                 conflict.Paste=conflict.Screenshot;
-                Check(SnapPin.Duplicate(conflict)!=null,"reject duplicate shortcut");
+                Check(Shortcut.Validate(conflict)!=null,"reject duplicate shortcut");
                 var swap=options.WithLanguage(options.Language);
                 swap.Paste=options.Screenshot;
                 swap.Screenshot=options.Paste;
